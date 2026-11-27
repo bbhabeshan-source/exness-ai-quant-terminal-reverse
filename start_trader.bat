@@ -1,40 +1,19 @@
 @echo off
-title Exness AI Quant Terminal
-set "PROJECT_DIR=%~dp0"
+title Reverse Trader
+cd /d "%~dp0"
 set "EXNESS_MT5_PATH=C:\Program Files\MetaTrader 5\terminal64.exe"
 set "PORT=8898"
 
-echo ============================================================
-echo   Exness AI Quant Terminal - Automated Gold ^& Forex Trader
-echo ============================================================
-echo.
+if exist "%EXNESS_MT5_PATH%" start "" "%EXNESS_MT5_PATH%"
 
-:: 1. Start Exness MetaTrader 5 Terminal if installed and not already running
-if exist "%EXNESS_MT5_PATH%" (
-    tasklist /FI "IMAGENAME eq terminal64.exe" 2>NUL | find /I "terminal64.exe" >NUL
-    if errorlevel 1 (
-        echo [1/3] Launching Exness MetaTrader 5 Terminal...
-        start "" "%EXNESS_MT5_PATH%"
-        timeout /t 4 /nobreak >NUL
-    ) else (
-        echo [1/3] Exness MetaTrader 5 Terminal already running.
-    )
-) else (
-    echo [1/3] Exness MT5 not found at "%EXNESS_MT5_PATH%" ^(using Paper/Live feed^).
-)
-
-:: 2. Start Python trading web server if port 8898 is not already listening
 netstat -ano | findstr /R /C:":%PORT% .*LISTENING" >NUL
-if errorlevel 1 (
-    echo [2/3] Starting Exness AI Trader server on http://127.0.0.1:%PORT% ...
-    cd /d "%PROJECT_DIR%"
-    start "Exness AI Trader Server" cmd /k "set EXNESS_MT5_PATH=%EXNESS_MT5_PATH% && set PORT=%PORT% && python server.py"
-    timeout /t 4 /nobreak >NUL
-) else (
-    echo [2/3] Server already running on http://127.0.0.1:%PORT% .
+if not errorlevel 1 (
+    start "" "http://127.0.0.1:%PORT%/"
+    exit /b 0
 )
 
-:: 3. Open dashboard in default web browser
-echo [3/3] Opening http://127.0.0.1:%PORT% in your browser...
-start "" "http://127.0.0.1:%PORT%/"
-exit /b 0
+echo Starting Reverse Trader. Keep this window open while trading.
+start "" /min cmd /c "timeout /t 12 /nobreak >NUL & start http://127.0.0.1:%PORT%/"
+python server.py
+echo The server stopped. Read any error above.
+pause
