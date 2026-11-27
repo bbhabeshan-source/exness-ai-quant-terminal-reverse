@@ -24,7 +24,7 @@ if exist "%EXNESS_MT5_PATH%" (
 )
 
 :: 2. Start Python trading web server if port 8898 is not already listening
-netstat -ano | findstr /R ":%PORT% .*LISTENING" >NUL
+netstat -ano | findstr /R /C:":%PORT% .*LISTENING" >NUL
 if errorlevel 1 (
     echo [2/3] Starting Exness AI Trader server on http://127.0.0.1:%PORT% ...
     cd /d "%PROJECT_DIR%"
