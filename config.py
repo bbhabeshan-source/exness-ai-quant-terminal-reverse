@@ -169,7 +169,7 @@ class TradingSettings:
     mt5_password: Optional[str] = None
     mt5_server: str = "Exness-MT5Trial9"
     mt5_path: Optional[str] = field(
-        default_factory=lambda: os.environ.get("EXNESS_MT5_PATH") or r"C:\Program Files\MetaTrader 5 EXNESS\terminal64.exe"
+        default_factory=lambda: os.environ.get("EXNESS_MT5_PATH") or r"C:\Program Files\MetaTrader 5\terminal64.exe"
     )
 
     def to_public_dict(self) -> dict:

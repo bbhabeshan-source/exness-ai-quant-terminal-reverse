@@ -115,14 +115,8 @@ class ExnessBrokerManager:
         }
 
     def _candidate_paths(self) -> List[Optional[str]]:
-        paths: List[Optional[str]] = []
-        if self.settings.mt5_path and os.path.exists(self.settings.mt5_path):
-            paths.append(self.settings.mt5_path)
-        for p in EXNESS_DEFAULT_PATHS:
-            if os.path.exists(p) and p not in paths:
-                paths.append(p)
-        paths.append(None)  # Auto-attach fallback
-        return paths
+        # REVERSE version: use only its own terminal, never fall back to the original one's
+        return [self.settings.mt5_path]
 
     def connect_mt5(self) -> Dict[str, Any]:
         if not MT5_IMPORTED:

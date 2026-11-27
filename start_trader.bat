@@ -1,7 +1,7 @@
 @echo off
 title Exness AI Quant Terminal
 set "PROJECT_DIR=%~dp0"
-set "EXNESS_MT5_PATH=C:\Program Files\MetaTrader 5 EXNESS\terminal64.exe"
+set "EXNESS_MT5_PATH=C:\Program Files\MetaTrader 5\terminal64.exe"
 set "PORT=8898"
 
 echo ============================================================
