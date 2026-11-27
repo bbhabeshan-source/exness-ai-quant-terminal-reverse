@@ -169,8 +169,8 @@ class TradingPipeline:
                             canonical=target["symbol"],
                             direction={"BUY": "SELL", "SELL": "BUY"}[target["signal"]],  # REVERSE version
                             volume=self.settings.lot_size,
-                            sl_pips=target["sl_pips"],
-                            tp_pips=target["tp_pips"],
+                            sl_pips=target["tp_pips"],  # REVERSE: stop distance = original take-profit
+                            tp_pips=target["sl_pips"],  # REVERSE: take-profit distance = original stop
                             strategy=target["best_strategy"],
                             confidence=target["confidence"],
                             backtest_win_rate=target["backtest_win_rate"],

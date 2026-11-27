@@ -11,7 +11,9 @@ import logging
 import os
 import re
 import threading
+import json
 import time
+import urllib.request
 from typing import Any, Dict, List, Optional
 import pandas as pd
 
@@ -428,6 +430,20 @@ class ExnessBrokerManager:
         self.db.record_trade_open(trade_rec)
         return {"success": True, "trade": trade_rec}
 
+    def _mirrored_levels(self, tr: Dict[str, Any], price: float):
+        """(sl, tp) copied from the ORIGINAL site's matching trade: its TP is our SL, its SL is our TP."""
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:8899/api/state", timeout=3) as r:
+                originals = json.loads(r.read().decode("utf-8")).get("open_trades", [])
+        except Exception:
+            return None
+        for o in originals:
+            if o["symbol"] == tr["symbol"] and o["direction"] != tr["direction"] and o["mode"] == tr["mode"]:
+                sl, tp = float(o["tp"]), float(o["sl"])
+                low, high = (sl, tp) if tr["direction"] == "BUY" else (tp, sl)
+                return (sl, tp) if low < price < high else None
+        return None
+
     def sync_and_manage_positions(self) -> None:
         open_trades = self.db.list_trades(status="OPEN")
         if not open_trades:
@@ -442,38 +458,19 @@ class ExnessBrokerManager:
                 if tkt in mt5_positions:
                     pos = mt5_positions[tkt]
                     new_sl = pos.sl
-                    spec = DEFAULT_PAIRS.get(tr["symbol"])
-                    if spec:
-                        is_buy = pos.type == mt5.ORDER_TYPE_BUY
-                        pips_diff = (
-                            (pos.price_current - pos.price_open) / spec.pip_size
-                            if is_buy
-                            else (pos.price_open - pos.price_current) / spec.pip_size
-                        )
-                        if pips_diff >= spec.break_even_pips:
-                            trail_dist = max(spec.break_even_pips * 0.75, 4.0) * spec.pip_size
-                            candidate_sl = (
-                                max(pos.price_open + spec.pip_size * 0.5, pos.price_current - trail_dist)
-                                if is_buy
-                                else min(pos.price_open - spec.pip_size * 0.5, pos.price_current + trail_dist)
+                    levels = self._mirrored_levels(tr, pos.price_current)
+                    if levels:
+                        info = mt5.symbol_info(pos.symbol)
+                        digits = info.digits if info else 5
+                        sl_m, tp_m = round(levels[0], digits), round(levels[1], digits)
+                        if (sl_m, tp_m) != (pos.sl, pos.tp):
+                            mod = mt5.order_send(
+                                {"action": mt5.TRADE_ACTION_SLTP, "symbol": pos.symbol,
+                                 "position": pos.ticket, "sl": sl_m, "tp": tp_m}
                             )
-                            sym_info = mt5.symbol_info(pos.symbol)
-                            digits = sym_info.digits if sym_info else 5
-                            candidate_sl = round(candidate_sl, digits)
-                            if (is_buy and candidate_sl > pos.sl + spec.pip_size * 0.3) or (
-                                not is_buy and (pos.sl == 0 or candidate_sl < pos.sl - spec.pip_size * 0.3)
-                            ):
-                                mod = mt5.order_send(
-                                    {
-                                        "action": mt5.TRADE_ACTION_SLTP,
-                                        "symbol": pos.symbol,
-                                        "position": pos.ticket,
-                                        "sl": candidate_sl,
-                                        "tp": pos.tp,
-                                    }
-                                )
-                                if mod and mod.retcode == mt5.TRADE_RETCODE_DONE:
-                                    new_sl = candidate_sl
+                            if mod and mod.retcode == mt5.TRADE_RETCODE_DONE:
+                                new_sl = sl_m
+                                self.db.update_open_trade_tp(tkt, tp_m)
                     self.db.update_open_trade_sl_profit(tkt, new_sl, pos.profit)
                 else:
                     tick = self.get_tick(tr["symbol"])
@@ -499,19 +496,12 @@ class ExnessBrokerManager:
             )
             profit = pips_diff * pip_val_per_lot * tr["volume"]
 
-            # Break-Even + Trailing Stop profit protection
+            # REVERSE: no own trailing stop; levels follow the original site
             sl = float(tr["sl"])
-            if pips_diff >= spec.break_even_pips:
-                trail_dist = max(spec.break_even_pips * 0.75, 4.0) * spec.pip_size
-                candidate_sl = (
-                    max(tr["open_price"] + spec.pip_size * 0.5, cur_price - trail_dist)
-                    if tr["direction"] == "BUY"
-                    else min(tr["open_price"] - spec.pip_size * 0.5, cur_price + trail_dist)
-                )
-                if (tr["direction"] == "BUY" and candidate_sl > sl) or (
-                    tr["direction"] == "SELL" and candidate_sl < sl
-                ):
-                    sl = round(candidate_sl, 5)
+            levels = self._mirrored_levels(tr, cur_price)
+            if levels:
+                sl, tr["tp"] = levels
+                self.db.update_open_trade_tp(tr["ticket"], levels[1])
 
             hit_tp = (tr["direction"] == "BUY" and cur_price >= tr["tp"]) or (
                 tr["direction"] == "SELL" and cur_price <= tr["tp"]

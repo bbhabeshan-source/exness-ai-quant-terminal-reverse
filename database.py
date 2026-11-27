@@ -132,6 +132,11 @@ class Database:
             )
             conn.commit()
 
+    def update_open_trade_tp(self, ticket: int, tp: float) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute("UPDATE trades SET tp = ? WHERE ticket = ? AND status = 'OPEN'", (tp, ticket))
+            conn.commit()
+
     def update_open_trade_sl_profit(self, ticket: int, sl: float, profit: float) -> None:
         with self._lock, self._connect() as conn:
             conn.execute(
