@@ -20,6 +20,7 @@ import pandas as pd
 from config import DEFAULT_PAIRS, EXNESS_MT5_SERVERS, TradingSettings
 from database import Database
 from engine.live_feed import LiveMarketFeed
+from engine.trailing import next_lock
 
 logger = logging.getLogger("BrokerEngine")
 
@@ -93,6 +94,7 @@ class ExnessBrokerManager:
 
     def __init__(self, db: Database, settings: TradingSettings):
         self.db = db
+        self._locks: Dict[int, float] = {}
         self.settings = settings
         self.live_feed = LiveMarketFeed()
         self._mt5_connected = False
@@ -458,19 +460,35 @@ class ExnessBrokerManager:
                 if tkt in mt5_positions:
                     pos = mt5_positions[tkt]
                     new_sl = pos.sl
+                    sign = 1 if pos.type == mt5.ORDER_TYPE_BUY else -1
+                    lock = self._locks.get(tkt, 0.0)
+                    new_lock = next_lock(pos.profit, lock, self.settings.trail_start_usd, self.settings.trail_gap_usd)
+                    if new_lock > 0 and pos.profit <= new_lock - 1e-9:
+                        if self.close_position_by_ticket(tkt).get("success"):
+                            self._locks.pop(tkt, None)
+                            continue
+                    self._locks[tkt] = new_lock
                     levels = self._mirrored_levels(tr, pos.price_current)
-                    if levels:
-                        info = mt5.symbol_info(pos.symbol)
-                        digits = info.digits if info else 5
-                        sl_m, tp_m = round(levels[0], digits), round(levels[1], digits)
-                        if (sl_m, tp_m) != (pos.sl, pos.tp):
-                            mod = mt5.order_send(
-                                {"action": mt5.TRADE_ACTION_SLTP, "symbol": pos.symbol,
-                                 "position": pos.ticket, "sl": sl_m, "tp": tp_m}
-                            )
-                            if mod and mod.retcode == mt5.TRADE_RETCODE_DONE:
-                                new_sl = sl_m
-                                self.db.update_open_trade_tp(tkt, tp_m)
+                    sl_m, tp_m = levels if levels else (pos.sl, pos.tp)
+                    info = mt5.symbol_info(pos.symbol)
+                    digits = info.digits if info else 5
+                    move = (pos.price_current - pos.price_open) * sign
+                    stops = [sl_m] if sl_m else []
+                    if pos.sl and (pos.sl - pos.price_open) * sign > 0:
+                        stops.append(pos.sl)  # never loosen a trailed stop
+                    if new_lock > 0 and move > 0 and pos.profit > 0:
+                        stops.append(pos.price_open + sign * new_lock * move / pos.profit)
+                    if stops:
+                        sl_m = max(stops) if sign == 1 else min(stops)
+                    sl_m, tp_m = round(sl_m, digits), round(tp_m, digits)
+                    if (sl_m, tp_m) != (pos.sl, pos.tp):
+                        mod = mt5.order_send(
+                            {"action": mt5.TRADE_ACTION_SLTP, "symbol": pos.symbol,
+                             "position": pos.ticket, "sl": sl_m, "tp": tp_m}
+                        )
+                        if mod and mod.retcode == mt5.TRADE_RETCODE_DONE:
+                            new_sl = sl_m
+                            self.db.update_open_trade_tp(tkt, tp_m)
                     self.db.update_open_trade_sl_profit(tkt, new_sl, pos.profit)
                 else:
                     tick = self.get_tick(tr["symbol"])
@@ -496,12 +514,20 @@ class ExnessBrokerManager:
             )
             profit = pips_diff * pip_val_per_lot * tr["volume"]
 
-            # REVERSE: no own trailing stop; levels follow the original site
+            # Mirrored TP/SL from the original site, plus profit-only trailing
+            sign = 1 if tr["direction"] == "BUY" else -1
             sl = float(tr["sl"])
+            usd_per_unit = pip_val_per_lot / spec.pip_size * tr["volume"]
+            prev = max(0.0, (sl - tr["open_price"]) * sign * usd_per_unit)
+            lock = next_lock(profit, prev, self.settings.trail_start_usd, self.settings.trail_gap_usd)
             levels = self._mirrored_levels(tr, cur_price)
             if levels:
-                sl, tr["tp"] = levels
+                tr["tp"] = levels[1]
                 self.db.update_open_trade_tp(tr["ticket"], levels[1])
+                if prev <= 0:
+                    sl = levels[0]
+            if lock > prev:
+                sl = round(tr["open_price"] + sign * lock / usd_per_unit, 5)
 
             hit_tp = (tr["direction"] == "BUY" and cur_price >= tr["tp"]) or (
                 tr["direction"] == "SELL" and cur_price <= tr["tp"]
@@ -531,7 +557,11 @@ class ExnessBrokerManager:
                 close_type = mt5.ORDER_TYPE_SELL if pos.type == mt5.ORDER_TYPE_BUY else mt5.ORDER_TYPE_BUY
                 tick = mt5.symbol_info_tick(pos.symbol)
                 price = tick.bid if close_type == mt5.ORDER_TYPE_SELL else tick.ask
-                res = mt5.order_send(
+                res = None
+                for filling in (mt5.ORDER_FILLING_IOC, mt5.ORDER_FILLING_FOK, mt5.ORDER_FILLING_RETURN):
+                  if res and res.retcode == mt5.TRADE_RETCODE_DONE:
+                      break
+                  res = mt5.order_send(
                     {
                         "action": mt5.TRADE_ACTION_DEAL,
                         "symbol": pos.symbol,
@@ -543,7 +573,7 @@ class ExnessBrokerManager:
                         "magic": 85002,
                         "comment": "AI Web Close",
                         "type_time": mt5.ORDER_TIME_GTC,
-                        "type_filling": mt5.ORDER_FILLING_IOC,
+                        "type_filling": filling,
                     }
                 )
                 if not res or res.retcode != mt5.TRADE_RETCODE_DONE:

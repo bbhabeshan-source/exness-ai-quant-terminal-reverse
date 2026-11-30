@@ -18,3 +18,6 @@ cd C:\Users\HP\.gemini\antigravity\scratch\exness_ai_trader
 python server.py
 ```
 Then open `http://127.0.0.1:8898` (or connect the hosted GitHub Pages site to `http://127.0.0.1:8898` via **Connect Local Exness Bridge**).
+
+## Trailing stop
+Starts at +$0.20 and follows $0.10 behind (both adjustable in settings). Initial TP/SL are unchanged. Losses are still possible from slippage, gaps and commission.

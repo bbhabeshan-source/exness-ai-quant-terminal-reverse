@@ -45,6 +45,8 @@ const state = {
   settings: {
     lot_size: 0.01,
     max_concurrent_trades: 3,
+    trail_start_usd: 0.2,
+    trail_gap_usd: 0.1,
     min_confluence_score: 48,
     news_filter_enabled: true,
     auto_trade_enabled: false,
@@ -427,13 +429,15 @@ function manageBrowserTrades() {
     if (t.symbol.endsWith("JPY")) pipUsd = (spec.pip * spec.contract) / Math.max(cur, 1);
     t.profit = Math.round(pips * pipUsd * t.volume * 100) / 100;
 
-    // Break-Even + Trailing Stop
-    if (pips >= spec.be) {
-      const trailDist = Math.max(spec.be * 0.75, 4) * spec.pip;
-      const cand = t.direction === "BUY" ? Math.max(t.open_price + spec.pip * 0.5, cur - trailDist) : Math.min(t.open_price - spec.pip * 0.5, cur + trailDist);
-      if ((t.direction === "BUY" && cand > t.sl) || (t.direction === "SELL" && cand < t.sl)) {
-        t.sl = Number(cand.toFixed(5));
-      }
+    // Profit-only trailing stop
+    const sign = t.direction === "BUY" ? 1 : -1;
+    const usdPerUnit = (pipUsd / spec.pip) * t.volume;
+    const raw = pips * pipUsd * t.volume;
+    const start = state.settings.trail_start_usd ?? 0.2;
+    const gap = state.settings.trail_gap_usd ?? 0.1;
+    const prev = Math.max(0, (t.sl - t.open_price) * sign * usdPerUnit);
+    if (raw >= start - 1e-9 && raw - gap > prev) {
+      t.sl = Number((t.open_price + (sign * (raw - gap)) / usdPerUnit).toFixed(5));
     }
 
     const hitTp = (t.direction === "BUY" && cur >= t.tp) || (t.direction === "SELL" && cur <= t.tp);
@@ -716,6 +720,11 @@ function renderAll() {
   execBtn.className = s.auto_trade_enabled ? "btn btn-buy" : "btn btn-primary";
 
   if (document.activeElement !== document.getElementById("cfg-lot")) document.getElementById("cfg-lot").value = s.lot_size ?? 0.01;
+  ["trail_start_usd", "trail_gap_usd"].forEach((k) => {
+    const el = document.getElementById("cfg-" + k);
+    if (document.activeElement !== el && !el.dataset.dirty && s[k] !== undefined) el.value = s[k];
+    el.oninput = () => { el.dataset.dirty = "1"; };
+  });
   if (document.activeElement !== document.getElementById("cfg-maxtrades")) document.getElementById("cfg-maxtrades").value = s.max_concurrent_trades ?? 3;
   document.getElementById("cfg-confluence").value = s.min_confluence_score ?? 48;
   document.getElementById("cfg-news-filter").checked = !!s.news_filter_enabled;
@@ -907,8 +916,12 @@ async function saveSettings(extra = {}) {
     news_filter_enabled: document.getElementById("cfg-news-filter").checked,
     live_confirmed: document.getElementById("cfg-live-confirm").checked,
     ...(checked.length ? { enabled_pairs: checked } : {}),
+    trail_start_usd: Math.max(0.02, Number(document.getElementById("cfg-trail_start_usd").value) || 0.2),
+    trail_gap_usd: Math.max(0.01, Number(document.getElementById("cfg-trail_gap_usd").value) || 0.1),
     ...extra,
   };
+  payload.trail_gap_usd = Math.min(payload.trail_gap_usd, payload.trail_start_usd - 0.01);
+  ["trail_start_usd", "trail_gap_usd"].forEach((k) => delete document.getElementById("cfg-" + k).dataset.dirty);
   state.settings = { ...state.settings, ...payload };
   saveLocalStore();
   if (state.bridgeActive) {

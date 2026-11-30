@@ -34,6 +34,9 @@ DB_PATH = os.path.join(BASE_DIR, "data", "exness_trader.db")
 
 db = Database(DB_PATH)
 settings = TradingSettings()
+for _k in ("trail_start_usd", "trail_gap_usd"):
+    if db.get_state(_k) is not None:
+        setattr(settings, _k, float(db.get_state(_k)))
 broker = ExnessBrokerManager(db, settings)
 pipeline = TradingPipeline(db, settings, broker)
 
@@ -222,6 +225,12 @@ class AppHandler(BaseHTTPRequestHandler):
                 settings.news_filter_enabled = bool(body["news_filter_enabled"])
             if "max_concurrent_trades" in body:
                 settings.max_concurrent_trades = max(1, min(10, int(body["max_concurrent_trades"])))
+            for key, low in (("trail_start_usd", 0.02), ("trail_gap_usd", 0.01)):
+                if key in body:
+                    setattr(settings, key, max(low, float(body[key])))
+            settings.trail_gap_usd = min(settings.trail_gap_usd, round(settings.trail_start_usd - 0.01, 2))
+            for key in ("trail_start_usd", "trail_gap_usd"):
+                db.set_state(key, str(getattr(settings, key)))
             if "enabled_pairs" in body and isinstance(body["enabled_pairs"], list):
                 valid = [p for p in body["enabled_pairs"] if p in DEFAULT_PAIRS]
                 if valid:

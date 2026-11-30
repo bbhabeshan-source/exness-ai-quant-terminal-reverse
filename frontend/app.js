@@ -324,6 +324,11 @@ function renderTopbar(d) {
   }
   document.getElementById("cfg-mode").value = s.execution_mode || "PAPER";
   document.getElementById("cfg-confluence").value = s.min_confluence_score ?? 48;
+  ["trail_start_usd", "trail_gap_usd"].forEach((k) => {
+    const el = document.getElementById("cfg-" + k);
+    if (document.activeElement !== el && !el.dataset.dirty && s[k] !== undefined) el.value = s[k];
+    el.oninput = () => { el.dataset.dirty = "1"; };
+  });
   if (document.activeElement !== document.getElementById("cfg-maxtrades")) {
     document.getElementById("cfg-maxtrades").value = s.max_concurrent_trades ?? 3;
   }
@@ -599,8 +604,12 @@ async function saveSettings(extra = {}) {
     news_filter_enabled: document.getElementById("cfg-news-filter").checked,
     live_confirmed: document.getElementById("cfg-live-confirm").checked,
     ...(checkedPairs.length ? { enabled_pairs: checkedPairs } : {}),
+    trail_start_usd: Math.max(0.02, Number(document.getElementById("cfg-trail_start_usd").value) || 0.2),
+    trail_gap_usd: Math.max(0.01, Number(document.getElementById("cfg-trail_gap_usd").value) || 0.1),
     ...extra,
   };
+  payload.trail_gap_usd = Math.min(payload.trail_gap_usd, payload.trail_start_usd - 0.01);
+  ["trail_start_usd", "trail_gap_usd"].forEach((k) => delete document.getElementById("cfg-" + k).dataset.dirty);
   const res = await api("/api/settings", "POST", payload);
   if (res.ok) {
     showBanner(`Saved: ${payload.lot_size} lots · Max ${payload.max_concurrent_trades} simultaneous trades · ${(payload.enabled_pairs || []).join(", ")}`, "success");
